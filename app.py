@@ -1,52 +1,41 @@
 from flask import Flask, request, render_template_string, send_file
 import os
 from urllib.parse import urlparse, parse_qs
-# gpapi kütüphanesi Google Play'e doğrudan, aracısız bağlanmayı sağlar.
-# Kurmak için: pip install gpapi
 try:
     from gpapi.googleplay import GooglePlayAPI
 except ImportError:
-    print("UYARI: gpapi kütüphanesi bulunamadı. Lütfen 'pip install gpapi' komutunu çalıştırın.")
+    print("UYARI: gpapi kütüphanesi bulunamadı. Lütfen terminalde 'pip install gpapi' çalıştır.")
 
 app = Flask(__name__)
 
-# --- GÜVENLİK AYARLARI ---
-# BU BİLGİLERİ SADECE KENDİ SUNUCUNDA/BİLGİSAYARINDA GİR.
-# Güvenliğin için ana şifreni değil, Google hesabından "Uygulama Şifreleri" (App Passwords) oluşturup kullanman tavsiye edilir.
-EMAIL = "tikmeh111@gmail.com" 
-PASSWORD = "mavon12345678910" 
+# İstediğin gibi bilgileri doğrudan gömdüm.
+EMAIL = "tikmeh111@gmail.com"
+PASSWORD = "mavon12345678910"
 
-# İndirilen APK'ların tutulacağı klasör
+# APK'ların birikeceği klasör
 DOWNLOAD_DIR = "apk_havuzu"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-# Arayüz Şablonu (Tailwind CSS)
 HTML_TEMPLATE = """
 <!DOCTYPE html>
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tengri APK Motoru</title>
+    <title>Sıfırdan APK Motoru</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-        body { background-color: #0f172a; }
-    </style>
 </head>
-<body class="text-gray-100 min-h-screen flex items-center justify-center p-4">
-    <div class="bg-gray-800 border border-gray-700 p-8 rounded-2xl shadow-2xl w-full max-w-lg">
-        <div class="flex items-center space-x-3 mb-6">
-            <div class="w-3 h-3 bg-red-500 rounded-full animate-pulse"></div>
-            <h1 class="text-3xl font-bold text-red-500 tracking-wider">Tengri APK Motoru</h1>
-        </div>
-        <p class="text-gray-400 mb-8 text-sm">Hiçbir aracı yok. Doğrudan Google Play sunucularına bağlanır ve orijinal dosyayı sunucuna çeker.</p>
+<body class="bg-gray-950 text-gray-100 min-h-screen flex items-center justify-center p-4">
+    <div class="bg-gray-900 border border-gray-800 p-8 rounded-2xl shadow-2xl w-full max-w-lg">
+        <h1 class="text-3xl font-bold mb-2 text-red-500">Kendi APK Motorumuz</h1>
+        <p class="text-gray-400 mb-6 text-sm">Google sunucularına direkt bağlanır.</p>
         
         <form action="/indir" method="POST" class="space-y-4">
-            <input type="text" name="link" required placeholder="Google Play linki (https://play.google.com/...)" 
-                   class="w-full p-4 bg-gray-900 border border-gray-600 rounded-xl text-white placeholder-gray-500 focus:ring-2 focus:ring-red-500 outline-none transition">
+            <input type="text" name="link" required placeholder="Google Play linkini buraya yapıştır..." 
+                   class="w-full p-4 bg-gray-800 border border-gray-700 rounded-xl focus:ring-2 focus:ring-red-500 outline-none transition text-white">
             
             <button type="submit" class="w-full bg-red-600 hover:bg-red-700 font-bold py-4 rounded-xl transition duration-300 transform active:scale-95 shadow-lg text-white">
-                Sisteme Çek ve İndir
+                İndirmeyi Başlat
             </button>
         </form>
     </div>
@@ -62,43 +51,47 @@ def home():
 def indir():
     link = request.form.get('link')
     try:
-        # 1. URL'den uygulamanın kimliğini (Package ID) ayıkla
+        # Linki parçala ve id'yi al
         parsed_url = urlparse(link)
         package_name = parse_qs(parsed_url.query).get('id', [None])[0]
         
         if not package_name:
-            return "Hata: Geçerli bir Google Play linki değil.", 400
+            return "Kanka düzgün bir Google Play linki girmedin.", 400
 
-        # 2. Google Play API İstemcisini Başlat (Aracısız)
+        # Google Play API'ye giriş
         api = GooglePlayAPI(locale="tr_TR", timezone="UTC")
-        
-        # Google'a giriş yap (Bu işlem sunucuyu bir Android cihazı gibi gösterir)
         api.login(EMAIL, PASSWORD)
         
-        # 3. İndirme URL'sini al ve dosyayı çek
-        download_data = api.download(package_name)
+        # Hataları önlemek için uygulamanın güncel sürüm kodunu çekiyoruz
+        app_details = api.details(package_name)
         
-        # 4. Dosyayı sunucuya (kendi sistemine) kaydet
+        # gpapi veri yapısından versionCode'u ayıklama
+        try:
+            doc_v2 = app_details.get('docV2', {})
+            details = doc_v2.get('details', {}).get('appDetails', {})
+            version_code = details.get('versionCode')
+        except AttributeError:
+            return "Uygulama verisi okunamadı.", 500
+
+        if not version_code:
+            return "Bu uygulamanın sürüm kodu Google sunucularında bulunamadı.", 404
+        
+        # Sürüm koduyla indirme isteği at
+        download_data = api.download(package_name, version_code)
+        
+        # Dosyayı sunucuya yaz
         apk_path = os.path.join(DOWNLOAD_DIR, f"{package_name}.apk")
         with open(apk_path, "wb") as f:
+            # Gelen veriyi parça parça yazıyoruz ki RAM şişmesin
             for chunk in download_data.get('file').get('data'):
                 f.write(chunk)
                 
-        # 5. Sunucuya inen dosyayı kullanıcıya (tarayıcıya) gönder
+        # Dosyayı tarayıcıya yolla
         return send_file(apk_path, as_attachment=True, download_name=f"{package_name}.apk")
 
     except Exception as e:
-        return f"""
-        <div style='background:#0f172a; color:white; padding:20px; font-family:sans-serif;'>
-            <h2 style='color:#ef4444;'>Bağlantı veya İndirme Hatası</h2>
-            <p>Detay: {str(e)}</p>
-            <br>
-            <small>Not: Google bazen düz şifre girişlerini engeller. Google hesabınızdan 'Uygulama Şifresi' alarak denemeniz gerekebilir.</small>
-            <br><br>
-            <a href='/' style='color:#3b82f6;'>Geri Dön</a>
-        </div>
-        """, 500
+        return f"Sistemde hata patladı kanka: {str(e)} <br><br> Not: Google girişi engellediyse (Auth Error), o hesaba web'den girip güvenlik ayarlarını kontrol etmen gerek.", 500
 
 if __name__ == '__main__':
-    # Flask sunucusunu başlat
     app.run(host='0.0.0.0', port=5000, debug=True)
+ 
